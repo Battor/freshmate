@@ -29,6 +29,9 @@ if (updateProps.getProperty("manifestUrl").isNullOrBlank()) {
 android {
     namespace = "com.battor.freshmate"
     compileSdk = 36
+    // 显式固定：与 F-Droid 构建环境的 build-tools 对齐（哈希可比对的前提）；
+    // 不写则用 AGP 默认，CI 镜像预装了别的版本时可能被带偏
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.battor.freshmate"
