@@ -1,0 +1,111 @@
+# Gitee Go 流水线：构建 FreshMate Android APK（单测 + assembleRelease，未签名 release 包）
+#
+# 触发：仅手动 —— 流水线列表页点「运行」，页面可选择要构建的分支/提交。
+#       刻意不配置 triggers（push/PR/定时事件），push 不会自动触发。
+#
+# 背景：Gitee Go 用 Android 构建镜像（build@android，预装 JDK 17 / Gradle 9.1 /
+#       build-tools 36.1.0 / NDK / platform-tools）。CI 没有 keystore.properties
+#       （已 gitignore），release 构建按 app/build.gradle.kts 的既有逻辑自动出
+#       未签名包，属预期行为。定位是「干净 Linux 环境的第三方构建」：验证源码可
+#       独立构建 + 出包给真机侧载。
+#
+# 镜像环境补齐（2026-12 配置时的表单选项，镜像侧若升级需对应调整）：
+#   - build-tools：镜像只提供 36.1.0，但 AGP 9.0.1 默认要 36.0.0（本机 SDK 与
+#     F-Droid 构建环境均为此版本，保持一致），缺了会报 Failed to find Build
+#     Tools revision 36.0.0——从腾讯镜像补装（与 dl.google.com/android/repository
+#     同一文件，sha1 取自官方仓库索引 repository2-3.xml）
+#   - platform-36：表单没有 platform 版本项，为避免构建时 AGP 联网向
+#     dl.google.com 自动拉取（国内容器不稳），同样从腾讯镜像预装
+#   - daemon JVM：gradle-daemon-jvm.properties 指向 JBR 25（api.foojay.io 重定向，
+#     2026-12 实测国内可达），Gradle 自动下载，与本机/F-Droid 构建同一 daemon JVM
+#
+# Maven 依赖：settings.gradle.kts 刻意不加镜像（F-Droid 可复现构建要求依赖仅来自
+#     可信仓库），google()/mavenCentral() 直连——dl.google.com 是国内少数可达的
+#     Google 域，mavenCentral 慢但可达。首次构建拉全量依赖 + Robolectric 的
+#     android-all 包较慢，属正常
+#
+# 产物：out/{freshmate-<版本>-unsigned.apk, SHA256SUMS, COMMIT.txt} → 制品库 → 发布
+version: '1.0'
+name: freshmate-android-build
+displayName: 构建 FreshMate APK
+
+stages:
+  - name: build
+    displayName: 构建
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@android
+        name: build_freshmate_apk
+        displayName: Gradle 构建未签名 release APK
+        # 与 app/build.gradle.kts 对齐：Gradle 9.1（wrapper 同版本）、JDK 17
+        # （Gradle 9 启动要求；真正干活的 daemon JVM 是 JBR 25，见文件头说明）。
+        # buildTools/NDK 为表单必填：36.1.0 只是镜像预装版本（36.0.0 在下方补装），
+        # NDK 本项目无原生代码用不到
+        jdkVersion: '17'
+        gradleVersion: '9.1'
+        buildToolsVersion: '36.1.0'
+        ndkVersion: '28.2.13676358'
+        # 构建容器为 root；若环境非 root，在 apt 前加 sudo
+        commands:
+          # 防御：镜像一般预装 curl/unzip，缺了才走 apt（换 aliyun 源，官方源
+          # archive.ubuntu.com 在国内容器里 update 要 ~10min）
+          - command -v curl >/dev/null 2>&1 || { sed -i 's|[a-z.]*archive.ubuntu.com|mirrors.aliyun.com|g; s|security.ubuntu.com|mirrors.aliyun.com|g' /etc/apt/sources.list; apt-get update -qq; apt-get install -y -qq curl unzip; }
+          #
+          # --- SDK 补齐：ANDROID_HOME 由镜像环境提供，变量名两侧兜底 ---
+          - export ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+          # build-tools 36.0.0（AGP 9.0.1 默认版本）：镜像只有 36.1.0，缺则补装。
+          # zip 顶层目录是 android-16/（build-tools 用代号命名，不是版本号！
+          # 2026-12 对着中央目录实测），必须 mv 到标准布局
+          - if [ ! -d "$ANDROID_SDK/build-tools/36.0.0" ]; then curl -fsSL --retry 2 -o /tmp/bt36.zip https://mirrors.cloud.tencent.com/AndroidSDK/build-tools_r36_linux.zip && echo 'b0b6376977657e8ad9b969bacf4093601da2c6fb  /tmp/bt36.zip' | sha1sum -c - && unzip -q /tmp/bt36.zip -d /tmp/bt && mkdir -p $ANDROID_SDK/build-tools && mv /tmp/bt/android-16 $ANDROID_SDK/build-tools/36.0.0; fi
+          # platform-36 预装：避免构建时 AGP 联网向 dl.google.com 自动拉取。
+          # zip 顶层目录是 android-36/
+          - if [ ! -d "$ANDROID_SDK/platforms/android-36" ]; then curl -fsSL --retry 2 -o /tmp/p36.zip https://mirrors.cloud.tencent.com/AndroidSDK/platform-36_r02.zip && echo '2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576  /tmp/p36.zip' | sha1sum -c - && unzip -q /tmp/p36.zip -d /tmp/p && mkdir -p $ANDROID_SDK/platforms && mv /tmp/p/android-36 $ANDROID_SDK/platforms/android-36; fi
+          # 许可证回执：镜像一般已配好，缺了补上（哈希是 Google SDK 许可证的公开常量，
+          # AGP 只检查该文件存在）
+          - mkdir -p $ANDROID_SDK/licenses && [ -s $ANDROID_SDK/licenses/android-sdk-license ] || echo '24333f8a63b6825ea9c5514f83c2829b004d1fee' > $ANDROID_SDK/licenses/android-sdk-license
+          #
+          # --- 构建：与 scripts/build-release.ps1 流程对齐（单测 + assembleRelease +
+          #     --no-build-cache，发布构建必须全量执行）。1 核 2GiB 容器：用
+          #     GRADLE_USER_HOME 级 gradle.properties（优先级高于项目级）把 daemon 堆
+          #     从 2048m 压到 1536m，并让 Kotlin 编译走 in-process——避免 Gradle daemon
+          #     与 Kotlin 编译守护进程两个 JVM 抢内存被 OOM killer 杀（gddict 流水线同
+          #     教训：OOM 不产生任何错误输出，进程直接消失）---
+          - export GRADLE_USER_HOME=$HOME/.gradle-ci && mkdir -p $GRADLE_USER_HOME && printf '%s\n' 'org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m' 'kotlin.compiler.execution.strategy=in-process' > $GRADLE_USER_HOME/gradle.properties
+          - gradle --no-build-cache --console=plain testDebugUnitTest assembleRelease
+          # 从 build.gradle.kts 解析版本号命名产物（单一事实来源），与发版脚本同逻辑
+          - V=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts) && mkdir -p out && cp app/build/outputs/apk/release/*.apk out/freshmate-$V-unsigned.apk && sha256sum out/freshmate-$V-unsigned.apk > out/SHA256SUMS && echo "$GITEE_COMMIT" > out/COMMIT.txt
+        artifacts:
+          - name: BUILD_ARTIFACT
+            path:
+              - ./out
+
+  # 上传与发布必须各占一个阶段（gddict 流水线同教训：发布插件在阶段编排关系里找
+  # 上游任务，与上传步骤放同一阶段会报「找不到上游制品」且二者并行存在竞态）
+  - name: upload
+    displayName: 上传制品
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: publish@general_artifacts
+        name: publish_general_artifacts
+        displayName: 上传制品
+        dependArtifact: BUILD_ARTIFACT
+        artifactRepository: default
+        artifactName: freshmate-apk
+
+  - name: release
+    displayName: 发布制品
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: publish@release_artifacts
+        name: publish_release_artifacts
+        displayName: 发布制品
+        dependArtifact: freshmate-apk
+        artifactRepository: release
+        # 发布制品的版本序号与 app 的 versionName 无关，仅用于制品库管理
+        version: '1.0.0.0'
+        autoIncrement: true
