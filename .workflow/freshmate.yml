@@ -14,8 +14,13 @@
 #     buildToolsVersion = 36.1.0（镜像唯一预装版本，app/build.gradle.kts），不触发
 #     任何 SDK 写入；F-Droid buildserver / 本机 SDK 目录可写，会按同一声明自动装
 #     同版本，三端一致。platform-36 镜像已带（首跑日志未见缺平台报错）
-#   - daemon JVM：gradle-daemon-jvm.properties 指向 JBR 25（api.foojay.io 重定向，
-#     2026-12 实测国内可达），Gradle 自动下载，与本机/F-Droid 构建同一 daemon JVM
+#   - daemon JVM：入库的 gradle-daemon-jvm.properties 指向 JBR 25（api.foojay.io
+#     重定向）。2026-12-26 实测 Gitee 构建容器访问不了 api.foojay.io（本机可达，
+#     JetBrains cache-redirector 也最终指向同一 CloudFront，换源无解），Gradle 9
+#     的 daemon JVM 机制有 URL 就必须拿到、不会回落本地——因此 CI 里覆写该文件为
+#     仅 toolchainVersion=17（去掉 vendor/URL），让 Gradle 用镜像预装的 JDK 17。
+#     CI 产物定位是侧载验证，daemon JVM 与本机/F-Droid 的 JBR 25 不同无碍；
+#     本机与 F-Droid 构建不受影响（仍走入库的 JBR 25 配置）
 #
 # Maven 依赖：settings.gradle.kts 刻意不加镜像（F-Droid 可复现构建要求依赖仅来自
 #     可信仓库），google()/mavenCentral() 直连——dl.google.com 是国内少数可达的
@@ -49,6 +54,11 @@ stages:
           # 防御：镜像一般预装 curl/unzip，缺了才走 apt（换 aliyun 源，官方源
           # archive.ubuntu.com 在国内容器里 update 要 ~10min）
           - command -v curl >/dev/null 2>&1 || { sed -i 's|[a-z.]*archive.ubuntu.com|mirrors.aliyun.com|g; s|security.ubuntu.com|mirrors.aliyun.com|g' /etc/apt/sources.list; apt-get update -qq; apt-get install -y -qq curl unzip; }
+          #
+          # --- 覆写 daemon JVM 配置：api.foojay.io 在 Gitee 容器里不可达（见文件头
+          #     说明），改为仅要求版本 17，Gradle 直接用镜像预装的 JDK 17 起 daemon，
+          #     不下载任何 JVM ---
+          - printf '%s\n' 'toolchainVersion=17' > gradle/gradle-daemon-jvm.properties
           #
           # --- 构建：与 scripts/build-release.ps1 流程对齐（单测 + assembleRelease +
           #     --no-build-cache，发布构建必须全量执行）。1 核 2GiB 容器：用
