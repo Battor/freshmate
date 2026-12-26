@@ -38,7 +38,7 @@ stages:
         displayName: Gradle 构建未签名 release APK
         # 与 app/build.gradle.kts 对齐：Gradle 9.1（wrapper 同版本）、JDK 17
         # （Gradle 9 启动要求；真正干活的 daemon JVM 是 JBR 25，见文件头说明）、
-        # build-tools 36.1.0（镜像 SDK 只读仅预装此版本，项目已显式固定）。
+        # build-tools 36.1.0（app/build.gradle.kts 已显式固定为此版本）。
         # NDK 为表单必填，本项目无原生代码用不到
         jdkVersion: '17'
         gradleVersion: '9.1'

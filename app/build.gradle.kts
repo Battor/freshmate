@@ -29,6 +29,10 @@ if (updateProps.getProperty("manifestUrl").isNullOrBlank()) {
 android {
     namespace = "com.battor.freshmate"
     compileSdk = 36
+    // 显式固定 36.1.0：Gitee Go 构建镜像的 SDK 只读且仅预装此版本，不声明时 AGP 9.0.1
+    // 默认找 36.0.0 并尝试自动补装，写不进只读目录直接失败（2026-12-25 两次实测）。
+    // 本机 / F-Droid buildserver 的 SDK 目录可写，AGP 会按此声明自动装同版本，三端一致
+    buildToolsVersion = "36.1.0"
 
     defaultConfig {
         applicationId = "com.battor.freshmate"
