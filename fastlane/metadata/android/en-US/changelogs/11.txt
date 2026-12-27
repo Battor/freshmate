@@ -1,0 +1,1 @@
+Maintenance release: no app behavior changes. Fixed black rounded-corner artifacts in the store screenshots. CI pipeline switched to Gitee Go (no impact on the APK).
